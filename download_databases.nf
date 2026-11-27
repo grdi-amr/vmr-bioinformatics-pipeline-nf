@@ -7,6 +7,9 @@ params.prokkaDB = "$workDir/databases/prokka_db"
 params.iceberg = "$workDir/databases/iceberg"
 params.phaster = "$workDir/databases/phaster"
 params.bacmet2DB = "$workDir/databases/bacmet2_abricate_db"
+params.baktaDB = "$workDir/databases/bakta_db"
+// Bakta database flavour: 'light' (~1.5 GB) or 'full' (~40 GB, recommended for production)
+params.bakta_db_type = "light"
 
 // Database download controls
 params.download_mobDB = false
@@ -16,6 +19,7 @@ params.download_prokkaDB = false
 params.download_iceberg = false
 params.download_phaster = false
 params.download_bacmet2 = false
+params.download_bakta = false
 params.download_all = false
 params.overwrite = false
 
@@ -401,6 +405,47 @@ workflow download_BACMET2_WF {
     }
 }
 
+process download_bakta_database {
+    label "BAKTA"
+    publishDir params.baktaDB, mode: 'move', overwrite: true
+
+    output:
+    path "*"
+
+    script:
+    """
+    # bakta_db downloads the DB and runs amrfinder_update inside it.
+    # It unpacks into db/ (full) or db-light/ (light); flatten it so that
+    # params.baktaDB points straight at the directory holding version.json
+    bakta_db download --output bakta_tmp --type ${params.bakta_db_type}
+    mv bakta_tmp/db*/* .
+    rm -rf bakta_tmp
+    """
+    stub:
+    """
+    echo '{"major": 6, "minor": 0, "type": "${params.bakta_db_type}"}' > version.json
+    """
+}
+
+workflow download_BAKTA_WF {
+    baktaDB_dir = file(params.baktaDB)
+    if ( !baktaDB_dir.exists() || baktaDB_dir.isEmpty() ){
+        println "Downloading Bakta ${params.bakta_db_type} database, please wait"
+        download_bakta_database()
+    } else {
+        if ( params.overwrite ){
+            println (
+                "WARNING: Contents of $params.baktaDB detected, " +
+                "overwriting!")
+            download_bakta_database()
+        } else {
+            println(
+                "WARNING: Contents of $params.baktaDB detected " +
+                "but overwrite set to $params.overwrite, skipping" )
+        }
+    }
+}
+
 workflow {
 
     def DL_mob     = params.download_all || params.download_mobDB
@@ -410,6 +455,7 @@ workflow {
     def DL_iceberg = params.download_all || params.download_iceberg
     def DL_phast   = params.download_all || params.download_phaster
     def DL_bacmet2 = params.download_all || params.download_bacmet2
+    def DL_bakta   = params.download_all || params.download_bakta
 
     log.info """
     Download Databases
@@ -421,6 +467,7 @@ workflow {
     Iceberg database: ${DL_iceberg}
     Phaster database: ${DL_phast}
     BacMet2 abricate databases: ${DL_bacmet2}
+    Bakta database (${params.bakta_db_type}): ${DL_bakta}
     """.stripIndent(true)
 
     if ( DL_card ){
@@ -443,6 +490,9 @@ workflow {
     }
     if ( DL_bacmet2 ){
         download_BACMET2_WF()
+    }
+    if ( DL_bakta ){
+        download_BAKTA_WF()
     }
 }
 

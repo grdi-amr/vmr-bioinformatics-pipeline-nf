@@ -9,6 +9,10 @@ params.icebergDB = "$workDir/databases/iceberg"
 params.prokkaDB = "$workDir/databases/prokka_db"
 params.bacmet2DB = "$workDir/databases/bacmet2_abricate_db"
 params.phasterDB = "$workDir/databases/phaster"
+params.baktaDB = "$workDir/databases/bakta_db"
+
+// Genome annotation tool: 'prokka' or 'bakta'
+params.annotator = "prokka"
 
 // BLAST parameters for MGE detection
 params.blast_MGEs_minid  = 35
@@ -67,6 +71,11 @@ def helpMessage() {
                             files can be specified using bash globs.
           --mobDB           PATH to the DIRECTORY of the MOB-suite databases
           --card_json       PATH to CARD's card.json file.
+          --annotator       Genome annotation tool: 'prokka' or 'bakta'.
+                            Default: prokka
+          --baktaDB         PATH to the Bakta database DIRECTORY (the one
+                            containing version.json). Required with
+                            --annotator bakta.
           --plasmids_only   Run RGI only on contigs identified as plasmids, thus
                             ignoring any chromosomal AMR determinants.
           --outDir          DIRECTORY to link results to.
@@ -237,13 +246,46 @@ process run_prokka{
     echo ">protein-sequence-stub" > annotation/${sample}.faa
     echo ">gene-sequence-stub" > annotation/${sample}.ffn
     """
+}
+process run_bakta{
+    label "BAKTA"
+    publishDir { "${params.outDir}/$sample/BAKTA" }
+    cpus params.num_threads
 
-
-
-
-
-
-
+    input:
+    tuple val(sample), path(contigs)
+    output:
+    tuple val(sample), path("annotation/${sample}.gff3"), emit: gff
+    tuple val(sample), path("annotation/${sample}.gbff"), emit: gbk
+    tuple val(sample), path("annotation/${sample}.fna") , emit: genome
+    tuple val(sample), path("annotation/${sample}.faa") , emit: proteins
+    tuple val(sample), path("annotation/${sample}.ffn") , emit: genes
+    tuple val(sample), path("annotation/*")             , emit: all
+    script:
+    """
+    # --keep-contig-headers keeps the original contig names (NODE_x / contigN),
+    # which merge.py relies on to join RGI and MOB-suite results
+    bakta \\
+        --db ${params.baktaDB} \\
+        --output annotation \\
+        --prefix ${sample} \\
+        --threads $task.cpus \\
+        --min-contig-length 200 \\
+        --keep-contig-headers \\
+        --skip-plot \\
+        --tmp-dir . \\
+        --force \\
+        $contigs
+    """
+    stub:
+    """
+    mkdir -p annotation
+    echo "##gff-stub" > annotation/${sample}.gff3
+    echo "##gbk-stub" > annotation/${sample}.gbff
+    echo ">genome-sequence-stub" > annotation/${sample}.fna
+    echo ">protein-sequence-stub" > annotation/${sample}.faa
+    echo ">gene-sequence-stub" > annotation/${sample}.ffn
+    """
 }
 process run_refseq_masher{
     label "REFSEQ_MASHER"
@@ -714,8 +756,7 @@ process run_mobSuite {
       --infile $contigs \
       --outdir mobSuite \
       --num_threads 1 \
-      ##--database_directory $params.mobDB \
-      --force 
+      --force
     # Only fix predicted_mobility if mobtyper results exist
     if [ -f mobSuite/mobtyper_results.txt ]; then
 
@@ -790,7 +831,7 @@ workflow {
     }
 
     log.info """\
-        vmr-pipeline v1.0.0
+        vmr-pipeline v${workflow.manifest.version}
         ===================================
         Profile     : ${workflow.profile}
         Contigs     : ${params.contigs}
@@ -799,6 +840,7 @@ workflow {
         Ectyper     : ${params.ectyper_dir ?: params.ectyper}
         Kleborate   : ${params.kleborate_dir ?: 'auto'}
         StarAMR     : ${params.staramr_dir ?: 'run'}
+        Annotator   : ${params.annotator}
         mobDB       : ${params.mobDB}
         vfDB        : ${params.virulencefinderDB}
         card.json   : ${params.card_json}
@@ -816,9 +858,20 @@ workflow {
     CONTIGS = Channel
                 .fromPath(params.contigs)
                 .map { file -> tuple(file.baseName.replaceAll(/\.final\.filtered\.assembly$/, ''), file) }
-    //Run_Prokka
-    PROKKA_RESULTS = run_prokka(CONTIGS)
-    MASHER_RESULTS = run_refseq_masher (PROKKA_RESULTS.genome)
+    // Genome annotation (Prokka or Bakta); both emit gff, gbk, genome,
+    // proteins and genes so downstream steps don't care which one ran
+    if (params.annotator == 'bakta') {
+        if (!file(params.baktaDB).resolve('version.json').exists()) {
+            error "Bakta database not found at '${params.baktaDB}' (no version.json). " +
+                  "Download it with: nextflow run download_databases.nf --download_bakta true"
+        }
+        ANNOTATION_RESULTS = run_bakta(CONTIGS)
+    } else if (params.annotator == 'prokka') {
+        ANNOTATION_RESULTS = run_prokka(CONTIGS)
+    } else {
+        error "Unknown --annotator '${params.annotator}'. Use 'prokka' or 'bakta'."
+    }
+    MASHER_RESULTS = run_refseq_masher (ANNOTATION_RESULTS.genome)
     
     //check_kleborate_species(MASHER_RESULTS.results)
     //    .set { kleborate_flag_ch }
@@ -846,7 +899,7 @@ workflow {
             (flag == 'kpsc' || flag == 'kosc') ? tuple(sample, flag) : null
         }
         .filter { it != null }
-        kleborate_input = PROKKA_RESULTS.genome
+        kleborate_input = ANNOTATION_RESULTS.genome
         .join(run_kleborate_flag)
         kleborate_input.view()
         KLEBORATE_RESULTS = run_kleborate(kleborate_input)
@@ -872,12 +925,12 @@ workflow {
             (flag == 'virulence_ecoli') ? tuple(sample, flag) : null
         }
         .filter { it != null }
-        ectyper_input = PROKKA_RESULTS.genome
+        ectyper_input = ANNOTATION_RESULTS.genome
         .join(run_ectyper_flag)
         ECTYPER_RESULTS = run_ectyper(ectyper_input)
 
         if (params.ectyper == true) {
-            ECTYPER_RESULTS = run_ectyper(PROKKA_RESULTS.genome)
+            ECTYPER_RESULTS = run_ectyper(ANNOTATION_RESULTS.genome)
         }
 
     } // end ectyper_dir else
@@ -902,7 +955,7 @@ workflow {
             (flag == 'Salmonella enterica' || flag == 'Salmonella bongori') ? tuple(sample, flag) : null
         }
         .filter { it != null }
-        salmonella_input = PROKKA_RESULTS.genome
+        salmonella_input = ANNOTATION_RESULTS.genome
         .join(run_salmonella_flag)
         SISTR_RESULTS = run_sistr(salmonella_input)
 
@@ -913,7 +966,7 @@ workflow {
         (flag == 'virulence_ecoli' || flag == 'virulence_ent') ? tuple(sample, flag) : null
     }
     .filter { it != null }
-    vfinder_input = PROKKA_RESULTS.genome
+    vfinder_input = ANNOTATION_RESULTS.genome
     .join(run_vfinder_flag)
     vfinder_input.view()
     VFINDER_RESULTS = run_virulencefinder(vfinder_input)
@@ -923,21 +976,21 @@ workflow {
     System.exit(0)
     }    
     //if (params.sistr == true) {
-    //   SISTR_RESULTS = run_sistr(PROKKA_RESULTS.genome) 
+    //   SISTR_RESULTS = run_sistr(ANNOTATION_RESULTS.genome) 
     //}
     //if (params.kleborate == 'kpsc' || params.kleborate == 'kosc'){
-    //   KLEBORATE_RESULTS = run_kleborate(PROKKA_RESULTS.genome)
+    //   KLEBORATE_RESULTS = run_kleborate(ANNOTATION_RESULTS.genome)
     //}
     if (params.vfinder){
-       VFINDER_RESULTS = run_virulencefinder(PROKKA_RESULTS.genome)
+       VFINDER_RESULTS = run_virulencefinder(ANNOTATION_RESULTS.genome)
     }
     //Run Iceberg
-    ICEBERG_RESULTS = run_iceberg(PROKKA_RESULTS.proteins.join(PROKKA_RESULTS.genome))
+    ICEBERG_RESULTS = run_iceberg(ANNOTATION_RESULTS.proteins.join(ANNOTATION_RESULTS.genome))
     // Run Phaster (prophage/phage protein BLAST)
-    PHASTER_RESULTS = run_phaster(PROKKA_RESULTS.proteins)
-    INTEGRON_FINDER_RESULTS =run_integron_finder(PROKKA_RESULTS.genome)
-    ISLAND_PATH_RESULTS = run_island_path(PROKKA_RESULTS.gbk)
-    DIGIS_RESULTS = run_digis(PROKKA_RESULTS.genome.join(PROKKA_RESULTS.gbk))
+    PHASTER_RESULTS = run_phaster(ANNOTATION_RESULTS.proteins)
+    INTEGRON_FINDER_RESULTS =run_integron_finder(ANNOTATION_RESULTS.genome)
+    ISLAND_PATH_RESULTS = run_island_path(ANNOTATION_RESULTS.gbk)
+    DIGIS_RESULTS = run_digis(ANNOTATION_RESULTS.genome.join(ANNOTATION_RESULTS.gbk))
    // Run mob_recon on the contigs.
     MOB_EXTERNAL = Channel.empty()
     if (params.mob_recon_dir) {
@@ -956,7 +1009,7 @@ workflow {
 
         log.info "Running MOB-suite (mob_recon)"
 
-        MOB_RESULTS = run_mobSuite(PROKKA_RESULTS.genome)
+        MOB_RESULTS = run_mobSuite(ANNOTATION_RESULTS.genome)
 
         MOB_CONTIG_TABLE = MOB_RESULTS.contig_table
     }
@@ -982,10 +1035,10 @@ workflow {
 //       }
 //    } else {
 //    log.info "Running MOB-suite (mob_recon)"
-//    MOB_RESULTS = run_mobSuite(PROKKA_RESULTS.genome)
+//    MOB_RESULTS = run_mobSuite(ANNOTATION_RESULTS.genome)
 //    }
 
-    //MOB_RESULTS = run_mobSuite(PROKKA_RESULTS.genome)
+    //MOB_RESULTS = run_mobSuite(ANNOTATION_RESULTS.genome)
     // Run star_amr
     if (params.staramr_dir) {
 
@@ -1000,10 +1053,10 @@ workflow {
             }
 
     } else {
-        STARAMR_RESULTS = runStarAMR(PROKKA_RESULTS.genome)
+        STARAMR_RESULTS = runStarAMR(ANNOTATION_RESULTS.genome)
     }
     // Run Abricate
-    ABRICATE_RESULTS=run_abricate(PROKKA_RESULTS.genome)	    
+    ABRICATE_RESULTS=run_abricate(ANNOTATION_RESULTS.genome)	    
     // Get the CARD Json
     JSON = Channel.fromPath(params.card_json)
     // Load RGI database locally.
@@ -1019,7 +1072,7 @@ workflow {
                                 LOCAL_DB.out.collect()  )
     } else { 
         // Otherwise, just run RGI on the full sample set
-        RGI_RESULTS = run_RGI(PROKKA_RESULTS.genome, LOCAL_DB.out.collect())
+        RGI_RESULTS = run_RGI(ANNOTATION_RESULTS.genome, LOCAL_DB.out.collect())
     }
 
     // Create channel with tables to be combined

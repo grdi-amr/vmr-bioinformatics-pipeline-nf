@@ -8,10 +8,10 @@ A nextflow pipeline for bioinformatics analysis from the GRDI-AMR2 data.
 ## Overview
 
 The nextflow script `download_databases.nf` is used to download the databases
-used by RGI, MOB-suite, ICEberg, PHASTER, and BacMet2 (if needed).
+used by RGI, MOB-suite, ICEberg, PHASTER, BacMet2, and Bakta (if needed).
 
 The nextflow script `pipeline.nf` runs StarAMR, RGI, MOB-suite, Abricate, ICEberg,
-PHASTER, IntegronFinder, IslandPath, DIGIS, and Prokka. Both RGI and MOB-suite output
+PHASTER, IntegronFinder, IslandPath, DIGIS, and Prokka or Bakta. Both RGI and MOB-suite output
 their results in the form of tabular files. These results are merged, associating each
 detected AMR determinant with MOB-suite's results. This enables the user to identify if
 the AMR determinants are present on the chromosome or on a plasmid. If multiple samples
@@ -72,6 +72,7 @@ Individual download flags:
 | `--download_iceberg` | ICEberg nucleotide and protein databases |
 | `--download_phaster` | PHASTER prophage/phage protein database |
 | `--download_bacmet2` | BacMet2 confirmed and predicted databases (for Abricate) |
+| `--download_bakta` | Bakta database (`--bakta_db_type light` (default, ~1.5 GB) or `full` (~40 GB)) |
 
 By default, databases are downloaded into a `databases` folder in Nextflow's `work`
 directory. You can specify custom locations:
@@ -86,7 +87,8 @@ nextflow run download_databases.nf \
     --prokkaDB         "/path/to/prokka_db" \
     --iceberg          "/path/to/iceberg" \
     --phaster          "/path/to/phaster" \
-    --bacmet2DB        "/path/to/bacmet2_abricate_db"
+    --bacmet2DB        "/path/to/bacmet2_abricate_db" \
+    --baktaDB          "/path/to/bakta_db"
 ```
 
 Set `--overwrite` to force re-download if databases are already present at the given path.
@@ -108,6 +110,29 @@ nextflow run pipeline.nf \
     --contigs "dir/to/sequences/*.fasta"
 ```
 
+#### Annotating with Bakta instead of Prokka
+
+Prokka is the default annotator. To use Bakta, download its database once and pass
+`--annotator bakta`:
+
+```bash
+# light DB (~1.5 GB); use --bakta_db_type full (~40 GB) for production
+nextflow run download_databases.nf \
+    -profile singularity \
+    --download_bakta true \
+    --baktaDB "/path/to/bakta_db"
+
+nextflow run pipeline.nf \
+    -profile singularity \
+    --contigs "dir/to/sequences/*.fasta" \
+    --annotator bakta \
+    --baktaDB "/path/to/bakta_db"
+```
+
+Bakta results are written to `<outDir>/<sample>/BAKTA/`. All downstream tools
+(ICEberg, PHASTER, IntegronFinder, IslandPath, DIGIS, MOB-suite, RGI, ...) use the
+Bakta annotation in the same way they use Prokka's.
+
 #### Pipeline Parameters
 
 | Parameter | Description | Default |
@@ -124,6 +149,8 @@ nextflow run pipeline.nf \
 | `--card_json` | Path to CARD card.json file | workDir default |
 | `--virulencefinderDB` | Path to VirulenceFinder database directory | workDir default |
 | `--prokkaDB` | Path to Prokka HMM database directory | workDir default |
+| `--annotator` | Genome annotation tool: `prokka` or `bakta` | `prokka` |
+| `--baktaDB` | Path to Bakta database directory (the one containing `version.json`); required with `--annotator bakta` | workDir default |
 | `--icebergDB` | Path to ICEberg database directory | workDir default |
 | `--phasterDB` | Path to PHASTER database directory | workDir default |
 | `--bacmet2DB` | Path to BacMet2 abricate database directory | workDir default |
@@ -242,13 +269,35 @@ Change this with `--outDir`.
 
 ### Tools Included in the Pipeline
 
+Container versions pinned in `nextflow.config` (v1.1.0):
+
+| Tool | Version |
+|------|---------|
+| RGI | 6.0.8 |
+| MOB-suite | 3.1.9 |
+| StarAMR | 0.12.3 |
+| ECTyper | 2.0.0 |
+| SISTR | 1.1.3 |
+| Abricate | 1.4.0 |
+| VirulenceFinder | 2.0.4 |
+| Kleborate | 3.2.4 |
+| Prokka | 1.15.6 |
+| Bakta | 1.12.2 |
+| IntegronFinder | 2.0.6 |
+| IslandPath-DIMOB | 1.0.6 |
+| Refseq_masher | 0.1.2 |
+
+VirulenceFinder is kept at 2.x because 3.x changed its command line and JSON output.
+
 - **StarAMR**: Antimicrobial resistance detection using ResFinder, PlasmidFinder, and MLST.
 - **MOB-suite**: Plasmid typing and reconstruction.
 - **RGI**: AMR gene detection using the CARD database.
 - **ECTyper**: *E. coli* serotyping (auto-triggered when *E. coli* is detected).
 - **SISTR**: *Salmonella* serotyping (auto-triggered when *Salmonella* is detected).
 - **Kleborate**: *Klebsiella* virulence and resistance profiling (auto-triggered for KPSC/KOSC).
-- **Prokka**: Genome annotation (generates GFF, GBK, protein, gene, and genome FASTA).
+- **Prokka** / **Bakta**: Genome annotation (generates GFF, GBK, protein, gene, and genome FASTA).
+  Select with `--annotator`; Bakta keeps the original contig headers so RGI/MOB-suite
+  results still merge by contig.
 - **Refseq_masher**: Species identification used to drive species-specific tool activation.
 - **VirulenceFinder**: Detection of virulence genes (auto-triggered for *E. coli*).
 - **Abricate (VFDB)**: Screening contigs against the VFDB virulence gene database.
