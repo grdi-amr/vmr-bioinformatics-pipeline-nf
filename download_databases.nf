@@ -423,7 +423,8 @@ process download_bakta_database {
     """
     stub:
     """
-    echo '{"major": 6, "minor": 0, "type": "${params.bakta_db_type}"}' > version.json
+    # marked as a stub so pipeline.nf refuses to use it as a real database
+    echo '{"stub": true, "major": 6, "minor": 0, "type": "${params.bakta_db_type}"}' > version.json
     """
 }
 

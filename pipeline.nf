@@ -254,6 +254,8 @@ process run_bakta{
 
     input:
     tuple val(sample), path(contigs)
+    // staged as an input so the container can see it on any filesystem
+    path bakta_db
     output:
     tuple val(sample), path("annotation/${sample}.gff3"), emit: gff
     tuple val(sample), path("annotation/${sample}.gbff"), emit: gbk
@@ -263,10 +265,14 @@ process run_bakta{
     tuple val(sample), path("annotation/*")             , emit: all
     script:
     """
+    # matplotlib/fontconfig need writable caches; \$HOME is often read-only in containers
+    export MPLCONFIGDIR=\$PWD/.mplconfig
+    export XDG_CACHE_HOME=\$PWD/.cache
+
     # --keep-contig-headers keeps the original contig names (NODE_x / contigN),
     # which merge.py relies on to join RGI and MOB-suite results
     bakta \\
-        --db ${params.baktaDB} \\
+        --db ${bakta_db} \\
         --output annotation \\
         --prefix ${sample} \\
         --threads $task.cpus \\
@@ -861,11 +867,20 @@ workflow {
     // Genome annotation (Prokka or Bakta); both emit gff, gbk, genome,
     // proteins and genes so downstream steps don't care which one ran
     if (params.annotator == 'bakta') {
-        if (!file(params.baktaDB).resolve('version.json').exists()) {
+        def bakta_version = file(params.baktaDB).resolve('version.json')
+        if (!bakta_version.exists()) {
             error "Bakta database not found at '${params.baktaDB}' (no version.json). " +
                   "Download it with: nextflow run download_databases.nf --download_bakta true"
         }
-        ANNOTATION_RESULTS = run_bakta(CONTIGS)
+        // A stub DB (from download_databases.nf run with -profile test) has no 'date'
+        // and only fails later inside bakta, so catch it here. Skipped in stub runs.
+        def bakta_info = new groovy.json.JsonSlurper().parse(bakta_version.toFile())
+        if (!workflow.stubRun && (bakta_info.stub || !bakta_info.date)) {
+            error "Bakta database at '${params.baktaDB}' is a stub or incomplete " +
+                  "(version.json has no 'date'). Re-download it without the test profile: " +
+                  "nextflow run download_databases.nf -profile singularity --download_bakta true --overwrite true"
+        }
+        ANNOTATION_RESULTS = run_bakta(CONTIGS, file(params.baktaDB))
     } else if (params.annotator == 'prokka') {
         ANNOTATION_RESULTS = run_prokka(CONTIGS)
     } else {

@@ -93,6 +93,10 @@ nextflow run download_databases.nf \
 
 Set `--overwrite` to force re-download if databases are already present at the given path.
 
+> **Note:** the `test` profile turns on stub mode, so `-profile singularity,test` only
+> writes placeholder files, not real databases. Don't point real runs at databases
+> created that way; `pipeline.nf` refuses a stub Bakta database at startup.
+
 
 ### Detect AMR determinants and plasmids
 
@@ -269,7 +273,7 @@ Change this with `--outDir`.
 
 ### Tools Included in the Pipeline
 
-Container versions pinned in `nextflow.config` (v1.1.0):
+Container versions pinned in `nextflow.config` (v1.1.1):
 
 | Tool | Version |
 |------|---------|
