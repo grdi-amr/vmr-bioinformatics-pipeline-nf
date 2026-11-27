@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Nextflow
-        uses: nf-core/setup-nextflow@v1
+        uses: nf-core/setup-nextflow@v2
         with:
           version: latest
       - name: Set up Python
@@ -41,13 +41,13 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y singularity-container
       - name: Set up Miniconda and create ETE3 environment
-        uses: conda-incubator/setup-miniconda@v2
+        uses: conda-incubator/setup-miniconda@v3
         with:
+          miniforge-version: latest
           environment-file: ete3_env.yml
           activate-environment: ete3_env
           python-version: 3.8
           auto-activate-base: false
-          use-mamba: true
       - name: Test database download pipeline with stubs
         shell: bash -l {0}
         run: |
