@@ -79,6 +79,12 @@ file's MD5. If the server can't reach Zenodo at all, download `db-light.tar.xz`
 or `db.tar.xz` from [Zenodo](https://doi.org/10.5281/zenodo.14916843) on another
 machine and install it with `--download_bakta true --bakta_db_tarball /path/to/db-light.tar.xz`.
 
+If the download fails with `cannot verify zenodo.org's certificate ... Self-signed
+certificate`, your network's firewall is re-signing HTTPS traffic and the container
+doesn't trust it. Pass the host's CA bundle, which does:
+`--ca_bundle /etc/pki/tls/certs/ca-bundle.crt` (RHEL/CentOS) or
+`--ca_bundle /etc/ssl/certs/ca-certificates.crt` (Debian/Ubuntu).
+
 By default, databases are downloaded into a `databases` folder in Nextflow's `work`
 directory. You can specify custom locations:
 
@@ -278,7 +284,7 @@ Change this with `--outDir`.
 
 ### Tools Included in the Pipeline
 
-Container versions pinned in `nextflow.config` (v1.1.2):
+Container versions pinned in `nextflow.config` (v1.1.3):
 
 | Tool | Version |
 |------|---------|

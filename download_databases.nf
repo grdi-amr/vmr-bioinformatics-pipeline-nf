@@ -12,6 +12,9 @@ params.baktaDB = "$workDir/databases/bakta_db"
 params.bakta_db_type = "light"
 // Optional: a db.tar.xz / db-light.tar.xz already downloaded elsewhere (skips the download)
 params.bakta_db_tarball = ""
+// Optional: host CA bundle for networks whose firewall re-signs HTTPS traffic
+// (e.g. /etc/pki/tls/certs/ca-bundle.crt on RHEL, /etc/ssl/certs/ca-certificates.crt on Debian)
+params.ca_bundle = ""
 
 // Database download controls
 params.download_mobDB = false
@@ -413,12 +416,20 @@ process download_bakta_database {
 
     input:
     path tarball
+    path ca_bundle
 
     output:
     path "*"
 
     script:
     """
+    if [ -n "${ca_bundle}" ]; then
+        # trust the host's CAs: SSL_CERT_FILE for wget/python, CURL_CA_BUNDLE for amrfinder_update
+        export SSL_CERT_FILE=\$PWD/${ca_bundle}
+        export CURL_CA_BUNDLE=\$PWD/${ca_bundle}
+        export REQUESTS_CA_BUNDLE=\$PWD/${ca_bundle}
+    fi
+
     if [ -n "${tarball}" ]; then
         db_tar="${tarball}"
     else
@@ -461,13 +472,17 @@ workflow download_BAKTA_WF {
     baktaDB_dir = file(params.baktaDB)
     if ( !baktaDB_dir.exists() || baktaDB_dir.isEmpty() ){
         println "Downloading Bakta ${params.bakta_db_type} database, please wait"
-        download_bakta_database(params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [])
+        download_bakta_database(
+                params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [],
+                params.ca_bundle ? file(params.ca_bundle, checkIfExists: true) : [])
     } else {
         if ( params.overwrite ){
             println (
                 "WARNING: Contents of $params.baktaDB detected, " +
                 "overwriting!")
-            download_bakta_database(params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [])
+            download_bakta_database(
+                params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [],
+                params.ca_bundle ? file(params.ca_bundle, checkIfExists: true) : [])
         } else {
             println(
                 "WARNING: Contents of $params.baktaDB detected " +
