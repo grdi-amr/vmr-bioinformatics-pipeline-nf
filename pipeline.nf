@@ -58,6 +58,16 @@ params.help = false
 
 //def staticKleborate = params.kleborate
 
+// Returns a problem description if a database file is missing or empty
+// (stub runs of download_databases.nf used to leave empty placeholders)
+def checkDbFile(path, what, flag) {
+    def f = file(path)
+    if (!f.exists() || f.size() == 0) {
+        return "  - ${what}: '${path}' is missing or empty (re-download with --${flag} true)"
+    }
+    return null
+}
+
 def helpMessage() { 
 
     log.info """
@@ -864,6 +874,34 @@ workflow {
     CONTIGS = Channel
                 .fromPath(params.contigs)
                 .map { file -> tuple(file.baseName.replaceAll(/\.final\.filtered\.assembly$/, ''), file) }
+    // Check the databases before starting, so a missing or stub database fails
+    // here with a clear message instead of deep inside a tool
+    if (!workflow.stubRun) {
+        def problems = []
+        def card = file(params.card_json)
+        def card_ok = card.exists() && card.size() > 0 && card.withReader { r -> r.read() } == ('{' as char)
+        if (!card_ok) {
+            problems << "  - CARD: '${params.card_json}' is missing or not JSON (a stub contains 'Data!'; re-download with --download_card_json true)"
+        }
+        if (params.annotator == 'prokka') {
+            problems << checkDbFile("${params.prokkaDB}/PGAP_NCBI.hmm", 'Prokka HMMs', 'download_prokkaDB')
+        }
+        problems << checkDbFile("${params.icebergDB}/diamond.dmnd", 'ICEberg', 'download_iceberg')
+        problems << checkDbFile("${params.icebergDB}/sequences", 'ICEberg', 'download_iceberg')
+        problems << checkDbFile("${params.phasterDB}/diamond.dmnd", 'PHASTER', 'download_phaster')
+        problems << checkDbFile("${params.bacmet2DB}/bacmet2_confirmed/sequences", 'BacMet2', 'download_bacmet2')
+        problems << checkDbFile("${params.bacmet2DB}/bacmet2_predicted/sequences", 'BacMet2', 'download_bacmet2')
+        if (!files("${params.virulencefinderDB}/*.fsa").any { f -> f.size() > 0 }) {
+            problems << "  - VirulenceFinder: no non-empty .fsa files in '${params.virulencefinderDB}' (re-download with --download_vfDB true)"
+        }
+        problems = problems.findAll { pr -> pr != null }
+        if (problems) {
+            error "Some databases are missing or are stubs:\n" + problems.join('\n') +
+                  "\nRe-download them with: nextflow run download_databases.nf -profile singularity --overwrite true <flags above>" +
+                  " (add --ca_bundle /etc/pki/tls/certs/ca-bundle.crt behind an HTTPS-intercepting firewall)"
+        }
+    }
+
     // Genome annotation (Prokka or Bakta); both emit gff, gbk, genome,
     // proteins and genes so downstream steps don't care which one ran
     if (params.annotator == 'bakta') {

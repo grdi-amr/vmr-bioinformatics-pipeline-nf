@@ -16,6 +16,19 @@ params.bakta_db_tarball = ""
 // (e.g. /etc/pki/tls/certs/ca-bundle.crt on RHEL, /etc/ssl/certs/ca-certificates.crt on Debian)
 params.ca_bundle = ""
 
+// The CA bundle is staged into every download task as an input so the container
+// can read it; [] when unset
+def caBundle() {
+    params.ca_bundle ? file(params.ca_bundle, checkIfExists: true) : []
+}
+
+// One line (keeps the script indentation intact) pointing wget/python
+// (SSL_CERT_FILE, REQUESTS_CA_BUNDLE), curl/amrfinder (CURL_CA_BUNDLE) and git at the bundle
+def caEnv(ca_bundle) {
+    def ca = "\$PWD/${ca_bundle}"
+    ca_bundle ? "export SSL_CERT_FILE=${ca} REQUESTS_CA_BUNDLE=${ca} CURL_CA_BUNDLE=${ca} GIT_SSL_CAINFO=${ca}" : ''
+}
+
 // Database download controls
 params.download_mobDB = false
 params.download_card_json = false
@@ -32,7 +45,10 @@ params.overwrite = false
 
 process download_CARD_json {
     label "RGI"
-    publishDir params.card_json, mode: 'move', overwrite: true
+    publishDir params.card_json, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     stdout emit: stdout
@@ -40,6 +56,7 @@ process download_CARD_json {
 
     script:
     """
+    ${caEnv(ca_bundle)}
     echo "Downloading CARD json"
     wget https://card.mcmaster.ca/latest/data
     tar -xvf data ./card.json
@@ -52,13 +69,17 @@ process download_CARD_json {
 }
 process download_virulencefinder_database {
 
-    publishDir params.card_json, mode: 'move', overwrite: true
+    publishDir params.card_json, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     path "virulencefinder_db/*"
     
     script:   
     """
+    ${caEnv(ca_bundle)}
     git clone https://bitbucket.org/genomicepidemiology/virulencefinder_db/
     """
     stub:
@@ -70,13 +91,17 @@ process download_virulencefinder_database {
 
 process download_MOB_database {
     label "MOB"
-    publishDir params.mobDB, mode: 'move', overwrite: true
+    publishDir params.mobDB, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     path "*"
 
     script:
     """ 
+    ${caEnv(ca_bundle)}
     mob_init --database_directory '.'
     """
     stub:
@@ -88,13 +113,17 @@ process download_MOB_database {
 process download_prokka_database {
     label 'db_download'
     label 'process_low'
-    publishDir params.prokkaDB, mode: 'move', overwrite: true
+    publishDir params.prokkaDB, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     file "*"
 
     script:
     """
+    ${caEnv(ca_bundle)}
     # download prokka additional database
     wget --tries=10 https://ftp.ncbi.nlm.nih.gov/hmm/TIGRFAMs/release_15.0/TIGRFAMs_15.0_HMM.LIB.gz
     gzip -d TIGRFAMs_15.0_HMM.LIB.gz
@@ -109,13 +138,17 @@ process download_prokka_database {
 process download_phaster_database {
     label 'db_download'
     label 'process_low'
-    publishDir params.phaster, mode: 'move', overwrite: true
+    publishDir params.phaster, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     file "*"
 
     script:
     """
+    ${caEnv(ca_bundle)}
     wget --tries=10 -O phast_prot.fasta http://phaster.ca/downloads/prophage_virus.db
     awk -v db=PHAST '/>/{ split(\$0,a,"|"); split(a[5],gene," \\\\["); all=\$0; \$0=">" db "~~~" gene[1] "~~~" a[4]"~~~" "PHAST_" a[2] "~~~" all }1' phast_prot.fasta | \\
         sed -e 's/ >/ /g' -e 's/~ /~/g' | \\
@@ -134,13 +167,17 @@ process download_phaster_database {
 process download_iceberg_database {
     label 'db_download'
     label 'process_low'
-    publishDir params.iceberg, mode: 'move', overwrite: true
+    publishDir params.iceberg, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     file "*"
 
     script:
     """
+    ${caEnv(ca_bundle)}
     # download iceberg database (nt)
     wget --tries=10 https://bioinfo-mml.sjtu.edu.cn/ICEberg2/download/ICE_seq_experimental.fas
     awk -v db=ICEberg '/>/{ split(\$0,a,"|"); all=\$0; \$0=">" db "~~~" "ICE_" a[2] "~~~" a[5] "~~~" a[3] "~~~" all }1' ICE_seq_experimental.fas | \\
@@ -177,14 +214,14 @@ workflow download_CARD_WF {
     // If the JSON does not exist, simply download it: 
     if ( !file(params.card_json).exists() ){
         println "Downloading CARD json file, please wait"
-        download_CARD_json()
+        download_CARD_json(caBundle())
     // But, if it DOES exist:
     } else {
         // Has overwrite flag been set?
         // If YES: download it
         if ( params.overwrite ){
             println "WARNING: file at $params.card_json detected, overwriting!"
-            download_CARD_json()
+            download_CARD_json(caBundle())
         // But if NO: skip
         } else {
             println(
@@ -201,14 +238,14 @@ workflow download_MOB_WF {
     // If the MOB database does not exist, simply download it: 
     if ( !mobDB_dir.exists() ){
         println "Downloading MOB-suite databases, please wait"
-        download_MOB_database()
+        download_MOB_database(caBundle())
     // But, if it DOES exist:
     } else {
         // Is the directory empty?
         if ( mobDB_dir.isEmpty() ){
         // If EMPTY: download it:
             println "Downloading MOB-suite databases, please wait"
-            download_MOB_database()
+            download_MOB_database(caBundle())
         // But if the directory is not empty:
         } else { 
             // Has overwrite flag been set?
@@ -217,7 +254,7 @@ workflow download_MOB_WF {
                 println (
                     "WARNING: Contents of $params.mobDB detected, " +
                     "overwriting!")
-                download_MOB_database()
+                download_MOB_database(caBundle())
             // But if NO: skip
             } else {
                 println(
@@ -233,14 +270,14 @@ workflow download_PROKKA_WF{
     prokkaDB_dir = file (params.prokkaDB)
     if ( !prokkaDB_dir.exists() ){
         println "Downloading Prokka database, please wait"
-        download_prokka_database()
+        download_prokka_database(caBundle())
     // But, if it DOES exist:
     } else {
         // Is the directory empty?
         if ( prokkaDB_dir.isEmpty() ){
         // If EMPTY: download it:
             println "Downloading  Prokka database, please wait"
-            download_prokka_database()
+            download_prokka_database(caBundle())
         // But if the directory is not empty:
         } else {
             // Has overwrite flag been set?
@@ -249,7 +286,7 @@ workflow download_PROKKA_WF{
                 println (
                     "WARNING: Contents of $params.prokkaDB detected, " +
                     "overwriting!")
-                download_prokka_database()
+                download_prokka_database(caBundle())
             // But if NO: skip
             } else {
                 println(
@@ -265,14 +302,14 @@ workflow download_ICEBERG_WF{
     icebergDB_dir = file (params.iceberg)
     if ( !icebergDB_dir.exists() ){
         println "Downloading Iceberg database, please wait"
-        download_iceberg_database()
+        download_iceberg_database(caBundle())
     // But, if it DOES exist:
     } else {
         // Is the directory empty?
         if ( icebergDB_dir.isEmpty() ){
         // If EMPTY: download it:
             println "Downloading  Iceberg database, please wait"
-            download_iceberg_database()
+            download_iceberg_database(caBundle())
         // But if the directory is not empty:
         } else {
             // Has overwrite flag been set?
@@ -281,7 +318,7 @@ workflow download_ICEBERG_WF{
                 println (
                     "WARNING: Contents of $params.iceberg detected, " +
                     "overwriting!")
-                download_iceberg_database()
+                download_iceberg_database(caBundle())
             // But if NO: skip
             } else {
                 println(
@@ -297,14 +334,14 @@ workflow download_PHASTER_WF{
     phasterDB_dir = file (params.phaster)
     if ( !phasterDB_dir.exists() ){
         println "Downloading Phaster database, please wait"
-        download_phaster_database()
+        download_phaster_database(caBundle())
     // But, if it DOES exist:
     } else {
         // Is the directory empty?
         if ( phasterDB_dir.isEmpty() ){
         // If EMPTY: download it:
             println "Downloading  Phaster database, please wait"
-            download_phaster_database()
+            download_phaster_database(caBundle())
         // But if the directory is not empty:
         } else {
             // Has overwrite flag been set?
@@ -313,7 +350,7 @@ workflow download_PHASTER_WF{
                 println (
                     "WARNING: Contents of $params.phaster detected, " +
                     "overwriting!")
-                download_phaster_database()
+                download_phaster_database(caBundle())
             // But if NO: skip
             } else {
                 println(
@@ -332,14 +369,14 @@ workflow download_VF_WF {
     // If the Virulencefinder database does not exist, simply download it:
     if ( !vfDB_dir.exists() ){
         println "Downloading Virulencefinder database, please wait"
-        download_virulencefinder_database()
+        download_virulencefinder_database(caBundle())
     // But, if it DOES exist:
     } else {
         // Is the directory empty?
         if ( vfDB_dir.isEmpty() ){
         // If EMPTY: download it:
             println "Downloading  virulence finder database, please wait"
-            download_virulencefinder_database()
+            download_virulencefinder_database(caBundle())
         // But if the directory is not empty:
         } else {
             // Has overwrite flag been set?
@@ -348,7 +385,7 @@ workflow download_VF_WF {
                 println (
                     "WARNING: Contents of $params.virulencefinderDB detected, " +
                     "overwriting!")
-                download_virulencefinder_database()
+                download_virulencefinder_database(caBundle())
             // But if NO: skip
             } else {
                 println(
@@ -362,7 +399,10 @@ workflow download_VF_WF {
 
 process download_bacmet2_database {
     label "ABRICATE"
-    publishDir params.bacmet2DB, mode: 'move', overwrite: true
+    publishDir params.bacmet2DB, mode: 'move', overwrite: true, enabled: !workflow.stubRun
+
+    input:
+    path ca_bundle
 
     output:
     path "bacmet2_confirmed/"
@@ -370,6 +410,7 @@ process download_bacmet2_database {
 
     script:
     """
+    ${caEnv(ca_bundle)}
     # BacMet2 confirmed (experimentally verified) database
     mkdir -p bacmet2_confirmed
     wget --tries=10 -O bacmet2_confirmed/sequences \\
@@ -395,13 +436,13 @@ workflow download_BACMET2_WF {
     bacmet2DB_dir = file(params.bacmet2DB)
     if ( !bacmet2DB_dir.exists() || bacmet2DB_dir.isEmpty() ){
         println "Downloading BacMet2 databases for abricate, please wait"
-        download_bacmet2_database()
+        download_bacmet2_database(caBundle())
     } else {
         if ( params.overwrite ){
             println (
                 "WARNING: Contents of $params.bacmet2DB detected, " +
                 "overwriting!")
-            download_bacmet2_database()
+            download_bacmet2_database(caBundle())
         } else {
             println(
                 "WARNING: Contents of $params.bacmet2DB detected " +
@@ -412,7 +453,7 @@ workflow download_BACMET2_WF {
 
 process download_bakta_database {
     label "BAKTA"
-    publishDir params.baktaDB, mode: 'move', overwrite: true
+    publishDir params.baktaDB, mode: 'move', overwrite: true, enabled: !workflow.stubRun
 
     input:
     path tarball
@@ -423,12 +464,7 @@ process download_bakta_database {
 
     script:
     """
-    if [ -n "${ca_bundle}" ]; then
-        # trust the host's CAs: SSL_CERT_FILE for wget/python, CURL_CA_BUNDLE for amrfinder_update
-        export SSL_CERT_FILE=\$PWD/${ca_bundle}
-        export CURL_CA_BUNDLE=\$PWD/${ca_bundle}
-        export REQUESTS_CA_BUNDLE=\$PWD/${ca_bundle}
-    fi
+    ${caEnv(ca_bundle)}
 
     if [ -n "${tarball}" ]; then
         db_tar="${tarball}"
@@ -474,7 +510,7 @@ workflow download_BAKTA_WF {
         println "Downloading Bakta ${params.bakta_db_type} database, please wait"
         download_bakta_database(
                 params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [],
-                params.ca_bundle ? file(params.ca_bundle, checkIfExists: true) : [])
+                caBundle())
     } else {
         if ( params.overwrite ){
             println (
@@ -482,7 +518,7 @@ workflow download_BAKTA_WF {
                 "overwriting!")
             download_bakta_database(
                 params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [],
-                params.ca_bundle ? file(params.ca_bundle, checkIfExists: true) : [])
+                caBundle())
         } else {
             println(
                 "WARNING: Contents of $params.baktaDB detected " +

@@ -79,9 +79,10 @@ file's MD5. If the server can't reach Zenodo at all, download `db-light.tar.xz`
 or `db.tar.xz` from [Zenodo](https://doi.org/10.5281/zenodo.14916843) on another
 machine and install it with `--download_bakta true --bakta_db_tarball /path/to/db-light.tar.xz`.
 
-If the download fails with `cannot verify zenodo.org's certificate ... Self-signed
-certificate`, your network's firewall is re-signing HTTPS traffic and the container
-doesn't trust it. Pass the host's CA bundle, which does:
+If a download fails with `cannot verify <site>'s certificate ... Self-signed
+certificate` (or another certificate error), your network's firewall is re-signing
+HTTPS traffic and the container doesn't trust it. Pass the host's CA bundle, which
+does; it applies to every database download:
 `--ca_bundle /etc/pki/tls/certs/ca-bundle.crt` (RHEL/CentOS) or
 `--ca_bundle /etc/ssl/certs/ca-certificates.crt` (Debian/Ubuntu).
 
@@ -104,9 +105,10 @@ nextflow run download_databases.nf \
 
 Set `--overwrite` to force re-download if databases are already present at the given path.
 
-> **Note:** the `test` profile turns on stub mode, so `-profile singularity,test` only
-> writes placeholder files, not real databases. Don't point real runs at databases
-> created that way; `pipeline.nf` refuses a stub Bakta database at startup.
+> **Note:** the `test` profile turns on stub mode. Stub runs of `download_databases.nf`
+> don't write anything into the database folders, so they can't overwrite real
+> databases. Before starting, `pipeline.nf` checks that each database it uses is
+> present and not an empty placeholder, and lists any that need re-downloading.
 
 
 ### Detect AMR determinants and plasmids
@@ -284,7 +286,7 @@ Change this with `--outDir`.
 
 ### Tools Included in the Pipeline
 
-Container versions pinned in `nextflow.config` (v1.1.3):
+Container versions pinned in `nextflow.config` (v1.1.4):
 
 | Tool | Version |
 |------|---------|
