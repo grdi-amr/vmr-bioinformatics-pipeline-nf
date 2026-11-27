@@ -16,4 +16,4 @@ export MKL_NUM_THREADS=1
 # Run database stub test
 ~/nextflow run pipeline.nf \
   --contigs "test_data/*.fa" \
-  -profile singularity,test -resume --dry-run
+  -profile singularity -resume
