@@ -10,6 +10,8 @@ params.bacmet2DB = "$workDir/databases/bacmet2_abricate_db"
 params.baktaDB = "$workDir/databases/bakta_db"
 // Bakta database flavour: 'light' (~1.5 GB) or 'full' (~40 GB, recommended for production)
 params.bakta_db_type = "light"
+// Optional: a db.tar.xz / db-light.tar.xz already downloaded elsewhere (skips the download)
+params.bakta_db_tarball = ""
 
 // Database download controls
 params.download_mobDB = false
@@ -409,17 +411,44 @@ process download_bakta_database {
     label "BAKTA"
     publishDir params.baktaDB, mode: 'move', overwrite: true
 
+    input:
+    path tarball
+
     output:
     path "*"
 
     script:
     """
-    # bakta_db downloads the DB and runs amrfinder_update inside it.
-    # It unpacks into db/ (full) or db-light/ (light); flatten it so that
-    # params.baktaDB points straight at the directory holding version.json
-    bakta_db download --output bakta_tmp --type ${params.bakta_db_type}
-    mv bakta_tmp/db*/* .
+    if [ -n "${tarball}" ]; then
+        db_tar="${tarball}"
+    else
+        # 'bakta_db download' makes a single attempt and fails if the connection
+        # drops, so fetch the tarball with wget (retries + resume) instead, using
+        # the same Zenodo record and MD5 that bakta_db would pick
+        read url md5 < <(python -c "
+    import json, urllib.request, bakta
+    versions = json.load(urllib.request.urlopen('https://raw.githubusercontent.com/oschwengers/bakta/main/db-versions.json'))
+    v = max((v for v in versions if v['major'] == bakta.__db_schema_version__), key=lambda v: v['minor'])
+    light = '${params.bakta_db_type}' == 'light'
+    print('https://zenodo.org/records/' + v['record'] + '/files/' + ('db-light' if light else 'db') + '.tar.xz', v['md5-light' if light else 'md5'])
+    ")
+        db_tar=\$(basename "\$url")
+        echo "Downloading \$url"
+        wget --tries=50 --waitretry=30 --retry-connrefused --read-timeout=120 \\
+            --continue --progress=dot:giga -O "\$db_tar" "\$url"
+        echo "\$md5  \$db_tar" | md5sum -c -
+    fi
+
+    # Same steps as 'bakta_db install', done directly because that command
+    # requires the tarball to keep its original name (db.tar.xz / db-light.tar.xz).
+    # Unpack, flatten db/ or db-light/ so that params.baktaDB points straight at
+    # the directory holding version.json, then update the AMRFinderPlus DB in it
+    mkdir bakta_tmp
+    tar -xf "\$db_tar" -C bakta_tmp
+    mv bakta_tmp/*/* .
     rm -rf bakta_tmp
+    [ -n "${tarball}" ] || rm -f "\$db_tar"
+    amrfinder_update --force_update --database amrfinderplus-db
     """
     stub:
     """
@@ -432,13 +461,13 @@ workflow download_BAKTA_WF {
     baktaDB_dir = file(params.baktaDB)
     if ( !baktaDB_dir.exists() || baktaDB_dir.isEmpty() ){
         println "Downloading Bakta ${params.bakta_db_type} database, please wait"
-        download_bakta_database()
+        download_bakta_database(params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [])
     } else {
         if ( params.overwrite ){
             println (
                 "WARNING: Contents of $params.baktaDB detected, " +
                 "overwriting!")
-            download_bakta_database()
+            download_bakta_database(params.bakta_db_tarball ? file(params.bakta_db_tarball, checkIfExists: true) : [])
         } else {
             println(
                 "WARNING: Contents of $params.baktaDB detected " +

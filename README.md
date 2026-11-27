@@ -74,6 +74,11 @@ Individual download flags:
 | `--download_bacmet2` | BacMet2 confirmed and predicted databases (for Abricate) |
 | `--download_bakta` | Bakta database (`--bakta_db_type light` (default, ~1.5 GB) or `full` (~40 GB)) |
 
+The Bakta download retries and resumes if the connection drops, and checks the
+file's MD5. If the server can't reach Zenodo at all, download `db-light.tar.xz`
+or `db.tar.xz` from [Zenodo](https://doi.org/10.5281/zenodo.14916843) on another
+machine and install it with `--download_bakta true --bakta_db_tarball /path/to/db-light.tar.xz`.
+
 By default, databases are downloaded into a `databases` folder in Nextflow's `work`
 directory. You can specify custom locations:
 
@@ -273,7 +278,7 @@ Change this with `--outDir`.
 
 ### Tools Included in the Pipeline
 
-Container versions pinned in `nextflow.config` (v1.1.1):
+Container versions pinned in `nextflow.config` (v1.1.2):
 
 | Tool | Version |
 |------|---------|
